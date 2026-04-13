@@ -14,7 +14,7 @@ var exec = require('cordova/exec');
 var SERVICE = 'SaveImageGallery';
 var SAVE_BASE64_IMAGE_ACTION = 'saveImageDataToLibrary';
 var REMOVE_IMAGE_ACTION = 'removeImageFromLibrary';
-var DEFAULTS = {prefix: 'img_', mediaScanner: true, format: 'JPG', quality: 100};
+var DEFAULTS = {prefix: 'img_', mediaScanner: true, format: 'JPG', quality: 100, subfolder: null};
 
 
 var ImageSaver = function () {
@@ -39,6 +39,7 @@ ImageSaver.FORMAT_PNG = 'png';
  *  mediaScanner: BOOLEAN. If true, the image will be created in the temporal directory. Otherwise the image will
  *    be created in the photo album. - defaults to true
  *  quality: FLOAT (from 0 to 100). - defaults to 100
+ *  subfolder: String. If specified, the image will be created in a subfolder of the photo album. The subfolder will be created if it doesn't exist. - defaults to null
  * @param  {function} [success]
  * @param  {function} [fail]
  * @return The path of the file.
@@ -128,7 +129,7 @@ function prepareRemoveImageArgs(options) {
  * Sort options value in order to match "arguments" proto.
  * @private
  * @param  {object} options - Options object
- * @return {array}  Arguments array. The elements will be ordered: [base64String, filePrefix, mediaScannerEnabled, format, quality]
+ * @return {array}  Arguments array. The elements will be ordered: [base64String, filePrefix, mediaScannerEnabled, format, quality, subfolder]
  */
 function prepareSaveBase64Args(options) {
   var args = [];
@@ -170,6 +171,12 @@ function prepareSaveBase64Args(options) {
     options.quality = DEFAULTS.quality;
   }
   args.push(options.quality);
+
+  // preparing subfolder
+  if (!options.subfolder) {
+    options.subfolder = DEFAULTS.subfolder;
+  }
+  args.push(options.subfolder);
 
   return args;
 }
