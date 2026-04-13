@@ -2,7 +2,7 @@ package com.agomezmoron.saveImageGallery;
 
 import java.io.File;
 import java.io.FileOutputStream;
-import java.util.Calendar;
+import java.io.OutputStream;
 import java.util.Arrays;
 import java.util.List;
 
@@ -14,6 +14,8 @@ import org.json.JSONArray;
 import org.json.JSONException;
 
 import android.Manifest;
+import android.content.ContentValues;
+import android.content.ContentResolver;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
@@ -21,6 +23,7 @@ import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.provider.MediaStore;
 import android.util.Base64;
 import android.util.Log;
 
@@ -61,12 +64,17 @@ public class SaveImageGallery extends CordovaPlugin {
             this._args = args;
             this._callback = callbackContext;
 
-            if (PermissionHelper.hasPermission(this, WRITE_EXTERNAL_STORAGE)) {
-                Log.d("SaveImageGallery", "Permissions already granted, or Android version is lower than 6");
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                Log.d("SaveImageGallery", "Android version is 10 or higher, no need to request WRITE_EXTERNAL_STORAGE permission");
                 saveBase64Image(this._args, this._callback);
             } else {
-                Log.d("SaveImageGallery", "Requesting permissions for WRITE_EXTERNAL_STORAGE");
-                PermissionHelper.requestPermission(this, WRITE_PERM_REQUEST_CODE, WRITE_EXTERNAL_STORAGE);
+                if (PermissionHelper.hasPermission(this, WRITE_EXTERNAL_STORAGE)) {
+                    Log.d("SaveImageGallery", "Permissions already granted, or Android version is lower than 6");
+                    saveBase64Image(this._args, this._callback);
+                } else {
+                    Log.d("SaveImageGallery", "Requesting permissions for WRITE_EXTERNAL_STORAGE");
+                    PermissionHelper.requestPermission(this, WRITE_PERM_REQUEST_CODE, WRITE_EXTERNAL_STORAGE);
+                }
             }
         }
 
@@ -106,15 +114,14 @@ public class SaveImageGallery extends CordovaPlugin {
         boolean mediaScannerEnabled = args.optBoolean(2);
         String format = args.optString(3);
         int quality = args.optInt(4);
+        String subFolderName = args.optString(5, "");
 
         List<String> allowedFormats = Arrays.asList(new String[] { JPG_FORMAT, PNG_FORMAT });
 
-        // isEmpty() requires API level 9
         if (base64.equals(EMPTY_STR)) {
             callbackContext.error("Missing base64 string");
         }
 
-        // isEmpty() requires API level 9
         if (format.equals(EMPTY_STR) || !allowedFormats.contains(format.toUpperCase())) {
             format = JPG_FORMAT;
         }
@@ -123,7 +130,6 @@ public class SaveImageGallery extends CordovaPlugin {
             quality = 100;
         }
 
-        // Create the bitmap from the base64 string
         byte[] decodedString = Base64.decode(base64, Base64.DEFAULT);
         Bitmap bmp = BitmapFactory.decodeByteArray(decodedString, 0, decodedString.length);
 
@@ -133,7 +139,7 @@ public class SaveImageGallery extends CordovaPlugin {
         } else {
 
             // Save the image
-            File imageFile = savePhoto(bmp, filePrefix, format, quality);
+            File imageFile = savePhoto(bmp, filePrefix, format, quality, subFolderName);
 
             if (imageFile == null) {
                 callbackContext.error("Error while saving image");
@@ -157,60 +163,64 @@ public class SaveImageGallery extends CordovaPlugin {
     /**
      * Private method to save a {@link Bitmap} into the photo library/temp folder with a format, a prefix and with the given quality.
      */
-    private File savePhoto(Bitmap bmp, String prefix, String format, int quality) {
-        File retVal = null;
+    private File savePhoto(Bitmap bmp, String prefix, String format, int quality, String subFolderName) {
+        File ret = null;
+        String extension = format.equalsIgnoreCase("png") ? ".png" : ".jpg";
+        String filename = prefix + "_" + System.currentTimeMillis() + extension;
 
         try {
-            Calendar c = Calendar.getInstance();
-            String date = EMPTY_STR + c.get(Calendar.YEAR) + c.get(Calendar.MONTH) + c.get(Calendar.DAY_OF_MONTH)
-                    + c.get(Calendar.HOUR_OF_DAY) + c.get(Calendar.MINUTE) + c.get(Calendar.SECOND);
+            if (Build.VERSION.SDK_INT >= 29) {
+                // --- MEDIASTORE (Android 10 - 15) ---
+                ContentResolver resolver = cordova.getActivity().getContentResolver();
+                ContentValues contentValues = new ContentValues();
 
-            File folder;
+                contentValues.put(MediaStore.MediaColumns.DISPLAY_NAME, filename);
+                contentValues.put(MediaStore.MediaColumns.MIME_TYPE, format.equalsIgnoreCase("png") ? "image/png" : "image/jpeg");
 
-            if (Build.VERSION.SDK_INT >= 30) {
-                // @see https://developer.android.com/about/versions/11/privacy/storage
-                folder = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.GINGERBREAD_MR1) {
-                folder = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES);
+                String relativePath = Environment.DIRECTORY_PICTURES;
+                if (subFolderName != null && !subFolderName.trim().isEmpty()) {
+                    relativePath += File.separator + subFolderName;
+                }
+                contentValues.put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath);
+
+                contentValues.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                Uri uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues);
+
+                if (uri != null) {
+                    OutputStream out = resolver.openOutputStream(uri);
+                    bmp.compress(format.equalsIgnoreCase("png") ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG, quality, out);
+                    out.close();
+
+                    contentValues.clear();
+                    contentValues.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                    resolver.update(uri, contentValues, null, null);
+                    ret = new File(uri.toString());
+                }
             } else {
-                folder = Environment.getExternalStorageDirectory();
+                // --- LEGACY (Android < 10) ---
+                File storageDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES);
+                File finalDir = storageDir;
+
+                if (subFolderName != null && !subFolderName.trim().isEmpty()) {
+                    finalDir = new File(storageDir, subFolderName);
+                    if (!finalDir.exists() && !finalDir.mkdirs()) {
+                        finalDir = storageDir;
+                    }
+                }
+
+                File file = new File(finalDir, filename);
+                FileOutputStream out = new FileOutputStream(file);
+                bmp.compress(format.equalsIgnoreCase("png") ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG, quality, out);
+                out.flush();
+                out.close();
+
+                scanPhoto(file);
+                ret = file;
             }
-
-            if (!folder.exists()) {
-                folder.mkdirs();
-            }
-
-            // building the filename
-            String fileName = prefix + date;
-            Bitmap.CompressFormat compressFormat = null;
-            // switch for String is not valid for java < 1.6, so we avoid it
-            if (format.equalsIgnoreCase(JPG_FORMAT)) {
-                fileName += ".jpeg";
-                compressFormat = Bitmap.CompressFormat.JPEG;
-            } else if (format.equalsIgnoreCase(PNG_FORMAT)) {
-                fileName += ".png";
-                compressFormat = Bitmap.CompressFormat.PNG;
-            } else {
-                // default case
-                fileName += ".jpeg";
-                compressFormat = Bitmap.CompressFormat.JPEG;
-            }
-
-            // now we create the image in the folder
-            File imageFile = new File(folder, fileName);
-            FileOutputStream out = new FileOutputStream(imageFile);
-            // compress it
-            bmp.compress(compressFormat, quality, out);
-            out.flush();
-            out.close();
-
-            retVal = imageFile;
-
         } catch (Exception e) {
-            Log.e("SaveImageToGallery", "An exception occured while saving image: " + e.toString());
+            e.printStackTrace();
         }
-
-        return retVal;
+        return ret;
     }
 
     /**
@@ -229,20 +239,20 @@ public class SaveImageGallery extends CordovaPlugin {
     /**
      * Callback from PermissionHelper.requestPermission method
      */
-	public void onRequestPermissionResult(int requestCode, String[] permissions, int[] grantResults) throws JSONException {
-		for (int r : grantResults) {
-			if (r == PackageManager.PERMISSION_DENIED) {
-				Log.d("SaveImageGallery", "Permission not granted by the user");
-				_callback.error("Permissions denied");
-				return;
-			}
-		}
+    public void onRequestPermissionResult(int requestCode, String[] permissions, int[] grantResults) throws JSONException {
+        for (int r : grantResults) {
+            if (r == PackageManager.PERMISSION_DENIED) {
+                Log.d("SaveImageGallery", "Permission not granted by the user");
+                _callback.error("Permissions denied");
+                return;
+            }
+        }
 
-		switch (requestCode) {
-		case WRITE_PERM_REQUEST_CODE:
-			Log.d("SaveImageGallery", "User granted the permission for WRITE_EXTERNAL_STORAGE");
-            saveBase64Image(this._args, this._callback);
-			break;
-		}
-	}
+        switch (requestCode) {
+            case WRITE_PERM_REQUEST_CODE:
+                Log.d("SaveImageGallery", "User granted the permission for WRITE_EXTERNAL_STORAGE");
+                saveBase64Image(this._args, this._callback);
+                break;
+        }
+    }
 }

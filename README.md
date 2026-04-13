@@ -1,3 +1,5 @@
+**Updated to work with Android >= 10!**
+
 # Cordova saveImageGallery Plugin
 
 [![Build Status](https://travis-ci.org/agomezmoron/cordova-save-image-gallery.svg?branch=master)](https://travis-ci.org/agomezmoron/cordova-save-image-gallery)
@@ -10,6 +12,9 @@ The plugin is a kind of fork of the [Nexxa/cordova-base64-to-gallery/](http://gi
 
 ### WP8 limitations
 In this fork, the Android and iOS implementation were adapted but the WP8 cannot save images in PNG or reducing the quality of the images.
+
+### WP8 and iOS limitations
+In this fork, new parameter `subfolder` is supported only in Android platform.
 
 ## Usage (saveBase64Image)
 Call the `window.imageSaver.saveBase64Image()` method using success and error callbacks and the passing the image's base64 in the options JSON:
@@ -48,11 +53,17 @@ Quality of the saved image. If you want to reduce the quality of the image, you 
 
 **Default**: 100
 
+##### `subfolder`
+If specified, the image will be created in a subfolder of the photo album. The subfolder will be created if it doesn't exist.
+Supported only in Android.
+
+**Default**: null
+
 ### Example
 
 ```javascript
 function onDeviceReady() {
-    var params = {data: base64String, prefix: 'myPrefix_', format: 'JPG', quality: 80, mediaScanner: true};
+    var params = {data: base64String, prefix: 'myPrefix_', format: 'JPG', quality: 80, mediaScanner: true, subfolder: 'MyAppName'};
     window.imageSaver.saveBase64Image(params,
         function (filePath) {
           console.log('File saved on ' + filePath);
